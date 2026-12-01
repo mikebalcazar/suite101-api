@@ -35,6 +35,7 @@ on:
       # `CLAUDE.md` lo agregó Jr. el 12-sep en los once repositorios y se colaba
       # por esta lista, que nombra archivos uno por uno en vez de usar `**.md`.
       - 'CLAUDE.md'
+      - '.claude/**'
       # La medición de permisos sólo lee; no publica nada (11-oct-2026).
       - '.github/workflows/permisos.yml'
       # Las cargas y correcciones a mano se corren con workflow_dispatch; cambiar
