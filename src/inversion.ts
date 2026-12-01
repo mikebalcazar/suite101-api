@@ -141,6 +141,19 @@ export function revisarCondiciones(c: Partial<CondicionesPrestamo>): Errores {
   return e;
 }
 
+/** Cuánto dura el periodo que cierra el pago `i`, en treintavos de mes.
+ *
+ *  Con pagos mensuales cada periodo después del primero es UN mes, caiga en el
+ *  día que caiga. Medirlo de fecha a fecha fallaba en los meses cortos: un
+ *  préstamo del 30-nov paga el 28-feb y luego el 30-mar, y del 28-feb al
+ *  30-mar salía «1 mes y 2 días» (dos días de interés de más). El primero se
+ *  mide desde el inicio, porque el primer pago puede tener fecha propia. */
+function treintavosDelPeriodo(c: CondicionesPrestamo, fechas: string[], i: number): number {
+  if (i > 0 && c.esquema !== 'unico' && c.frecuencia === 'mensual') return 30;
+  const { meses, dias } = mesesYDias(i > 0 ? fechas[i - 1] : c.fecha_inicio, fechas[i]);
+  return meses * 30 + dias;
+}
+
 /** La tabla de pagos de unas condiciones ya revisadas. */
 export function tablaDePagos(c: CondicionesPrestamo): RenglonDePago[] {
   const fechas = fechasDePago(c);
@@ -157,7 +170,9 @@ export function tablaDePagos(c: CondicionesPrestamo): RenglonDePago[] {
     const capital = ultimo ? saldo : parejo;
     const interes = c.tipo_tasa === 'fija'
       ? (ultimo ? fijoTotal - fijoParejo * (n - 1) : fijoParejo)
-      : interesDelPeriodo(saldo, c.tipo_tasa, c.tasa_pb, desde, fechas[i]);
+      : c.tipo_tasa === 'mensual'
+        ? (saldo > 0 && c.tasa_pb > 0 ? dividir(BigInt(saldo) * BigInt(c.tasa_pb) * BigInt(treintavosDelPeriodo(c, fechas, i)), 10_000n * 30n) : 0)
+        : interesDelPeriodo(saldo, c.tipo_tasa, c.tasa_pb, desde, fechas[i]);
     saldo -= capital;
     salida.push({ numero: i + 1, fecha: fechas[i], capital, interes, total: capital + interes, saldo });
     desde = fechas[i];
@@ -200,14 +215,13 @@ export function tasaAnualEquivalente(c: CondicionesPrestamo): number | null {
   if (c.tipo_tasa === 'anual') return c.tasa_pb;
   if (c.tipo_tasa === 'mensual') return c.tasa_pb * 12;
   const tabla = tablaDePagos(c);
-  let saldo = c.monto, desde = c.fecha_inicio, pesoMeses = 0, interes = 0;
-  for (const r of tabla) {
-    const { meses, dias } = mesesYDias(desde, r.fecha);
-    pesoMeses += saldo * (meses + dias / 30);
+  const fechas = tabla.map((r) => r.fecha);
+  let saldo = c.monto, pesoMeses = 0, interes = 0;
+  tabla.forEach((r, i) => {
+    pesoMeses += saldo * (treintavosDelPeriodo(c, fechas, i) / 30);
     interes += r.interes;
     saldo -= r.capital;
-    desde = r.fecha;
-  }
+  });
   if (pesoMeses <= 0) return null;
   return Math.round((interes * 12 * 10_000) / pesoMeses);
 }
