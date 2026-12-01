@@ -22,6 +22,18 @@ import {
 /* ════════════════════════ 1 · la cuenta ════════════════════════ */
 
 describe('la cuenta de un préstamo', () => {
+  /* 0.116.3 · Un préstamo que empieza el 29, 30 o 31 paga el 28 de febrero y
+   * luego vuelve a su día. Del 28-feb al 30-mar se medía «1 mes y 2 días» y
+   * cobraba dos días de más; la prueba «el ejemplo de Mike» tronó el 1-dic,
+   * cuando su fecha de inicio cayó en 30-nov. Con pagos mensuales, cada
+   * periodo después del primero es un mes. */
+  it('pagos mensuales que cruzan febrero desde un día 30 o 31: cada mes cobra un mes', () => {
+    for (const fecha_inicio of ['2026-11-30', '2027-01-31', '2026-08-29']) {
+      const t = tablaDePagos({ monto: 50_000_00, tipo_tasa: 'mensual', tasa_pb: 200, esquema: 'parcialidades', frecuencia: 'mensual', num_pagos: 10, fecha_inicio } as any);
+      expect(t.map((r) => r.interes), fecha_inicio).toEqual([1_000_00, 900_00, 800_00, 700_00, 600_00, 500_00, 400_00, 300_00, 200_00, 100_00]);
+      expect(totalesDe(t).interes).toBe(5_500_00);
+    }
+  });
   it('el ejemplo de Mike: 50 mil a 10 meses, 5 mil cada mes más el interés sobre saldo', () => {
     const t = tablaDePagos({ monto: 50_000_00, tipo_tasa: 'mensual', tasa_pb: 200, esquema: 'parcialidades', frecuencia: 'mensual', num_pagos: 10, fecha_inicio: '2026-10-08' });
     expect(t).toHaveLength(10);
