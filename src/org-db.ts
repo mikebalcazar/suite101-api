@@ -7642,7 +7642,7 @@ export class OrgDB extends DurableObject<Env> {
    * se le prestan: son de la 0009 y siguen viviendo aquí. */
   private static readonly OPS_FISCAL: ReadonlySet<string> = new Set([
     'importar', 'ponerArchivo', 'ponerArchivos', 'detalle', 'sugerencias', 'pagosPosibles', 'componer', 'desligar', 'facturasDelMovimiento', 'facturasSugeridas', 'tratar',
-    'porVerificar', 'anotarSat', 'estadoDeCuenta', 'impuestos',
+    'porVerificar', 'anotarSat', 'estadoDeCuenta', 'impuestos', 'exportar',
     'ejercicio', 'guardarEjercicio', 'pagos', 'registrarPago', 'borrarPago', 'config', 'guardarConfig',
   ]);
 

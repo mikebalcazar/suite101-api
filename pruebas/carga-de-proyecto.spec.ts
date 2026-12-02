@@ -697,3 +697,23 @@ describe('quitar «por facturar» de lo ya facturado', () => {
     expect((await mov(manual)).descripcion).toBe('Anticipo, lo pagan cuando esté por facturar');
   });
 });
+
+/* 0.116.4 · Mike, 2-dic-2026: «una relación de todas las facturas emitidas y
+ * recibidas desde el 2021 (…) y el cálculo estimado de impuestos». La llave
+ * lee todas las facturas del rango, de cualquier tipo y estado, y la
+ * estimación de cada año, sin escribir. */
+describe('leer las facturas y los impuestos', () => {
+  it('trae emitidas y recibidas del rango, un año de impuestos por año, y no escribe ni con modo cargar', async () => {
+    const f = await o('/fiscal/cfdi', { method: 'POST', json: { tipo: 'egreso', rfc: 'PRO010101AAA', razon_social: 'Proveedor de prueba', uuid: 'DDDDDDDD-0000-4000-8000-000000002021', subtotal: 10_000_00, iva: 1_600_00, total: 11_600_00, fecha: '2021-03-15' } });
+    expect(f.estado, JSON.stringify(f)).toBe(201);
+    const antes = (await o('/movimientos?limite=5000')).data;
+    const r = await interno(ORG, { llave: LLAVE, dada: LLAVE, modo: 'cargar', carga: { conceptos: [], ingresos: [], fiscal_exportar: { desde: '2021-01-01', hasta: '2022-12-31' } } });
+    expect(r.estado).toBe(200);
+    const e = r.data.fiscal_exportar;
+    expect(e.facturas.map((x: any) => x.uuid)).toContain('DDDDDDDD-0000-4000-8000-000000002021');
+    expect(e.facturas.every((x: any) => x.fecha >= '2021-01-01' && x.fecha <= '2022-12-31')).toBe(true);
+    expect(e.impuestos.map((x: any) => x.anio)).toEqual([2021, 2022]);
+    expect(e.impuestos[0].meses).toHaveLength(12);
+    expect((await o('/movimientos?limite=5000')).data).toEqual(antes);
+  });
+});

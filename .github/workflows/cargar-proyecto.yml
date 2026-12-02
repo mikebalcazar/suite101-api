@@ -100,6 +100,11 @@ jobs:
           # 0.116.1 · `estado_cliente`: sólo lectura. Los datos van al registro
           # de la corrida (comprimidos), para armar el PDF de dash afuera; el
           # comentario sólo dice qué proyectos trae.
+          if jq -e '.data.fiscal_exportar' /tmp/r.json >/dev/null 2>&1; then
+            jq -r '.data.fiscal_exportar | "FACTURAS (sólo lectura) · RFC \(.rfc_empresa) · \(.desde) a \(.hasta) · \(.facturas | length) facturas · \(.pagos | length) pagos en complementos",
+              (.facturas | group_by(.fecha[0:4])[] | "  \(.[0].fecha[0:4]): emitidas \([.[] | select(.tipo=="ingreso")] | length) · recibidas \([.[] | select(.tipo=="egreso")] | length) · canceladas \([.[] | select(.estado=="cancelada")] | length)")' /tmp/r.json
+            exit 0
+          fi
           if jq -e '.data.estado_cliente' /tmp/r.json >/dev/null 2>&1; then
             jq -r '.data.estado_cliente | "ESTADO DEL CLIENTE (sólo lectura) · \(.cliente.cliente.nombre) · \(.proyectos | length) proyectos", (.proyectos[] | "  \(.proyecto.id) · \(.proyecto.nombre)")' /tmp/r.json
             exit 0
@@ -166,9 +171,9 @@ jobs:
         if: always()
         run: |
           set -u
-          if [ -f /tmp/r.json ] && jq -e '.data.estado_cliente' /tmp/r.json >/dev/null 2>&1; then
+          if [ -f /tmp/r.json ] && jq -e '.data.estado_cliente // .data.fiscal_exportar' /tmp/r.json >/dev/null 2>&1; then
             echo "INICIO-ESTADO"
-            jq -c '.data.estado_cliente' /tmp/r.json | gzip -9 | base64 -w 4000
+            jq -c '.data.estado_cliente // .data.fiscal_exportar' /tmp/r.json | gzip -9 | base64 -w 4000
             echo "FIN-ESTADO"
           fi
       - name: Borrar la llave
