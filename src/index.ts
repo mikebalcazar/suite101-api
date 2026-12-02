@@ -190,6 +190,18 @@ app.post('/interno/:o/carga-proyecto', async (c) => {
     for (const id of ids) { const e = await stub.estadoDelProyecto(id); if (e) proyectos.push(e); }
     return ok(c, { org, estado_cliente: { cliente, proyectos } });
   }
+  /* 0.116.4 · Sólo LEER todas las facturas de un rango y la estimación de
+   * impuestos de cada año (Mike, 2-dic-2026: «Necesito hacer las
+   * declaraciones completas hasta el día de hoy (…) una lista completa en un
+   * excel y el cálculo estimado de impuestos que se generan desde 2021»). No
+   * escribe nada, ni con `?modo=cargar`. */
+  if (b.fiscal_exportar && typeof b.fiscal_exportar === 'object') {
+    const desde = String(b.fiscal_exportar.desde ?? '2021-01-01').slice(0, 10), hasta = String(b.fiscal_exportar.hasta ?? '2100-12-31').slice(0, 10);
+    const lista = await stub.fiscal('exportar', [desde, hasta]);
+    const anios = [];
+    for (let a = Number(desde.slice(0, 4)); a <= Math.min(Number(hasta.slice(0, 4)), new Date().getUTCFullYear()); a++) anios.push(await stub.fiscal('impuestos', [a]));
+    return ok(c, { org, fiscal_exportar: { ...lista, impuestos: anios } });
+  }
   return ok(c, { org, ...(await stub.cargaDeProyecto({
     buscar: String(b.buscar ?? ''), proyecto_id: b.proyecto_id ?? null, cuenta_id: b.cuenta_id ?? null,
     conceptos: b.conceptos, ingresos: b.ingresos, ligar: b.ligar === true,

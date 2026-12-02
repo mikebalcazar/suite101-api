@@ -671,6 +671,26 @@ export class MotorFiscal {
     };
   }
 
+  /** 0.116.4 · Todas las facturas de un rango, emitidas y recibidas, de
+   *  cualquier tipo y estado, con lo que pide una relación para el contador
+   *  (Mike, 2-dic-2026: «una relación de todas las facturas emitidas y
+   *  recibidas desde el 2021 (…) una lista completa en un excel»). Sólo lee. */
+  exportar(desde: string, hasta: string): Fila {
+    const d = String(desde).slice(0, 10), h = String(hasta).slice(0, 10);
+    const facturas = this.todas(
+      `SELECT c.id, c.uuid, c.fecha, c.fecha_timbrado, c.tipo, COALESCE(c.tipo_comprobante,'I') AS tipo_comprobante, c.serie, c.folio,
+              c.rfc, c.razon_social, c.rfc_emisor, c.rfc_receptor, c.metodo_pago, c.forma_pago, c.uso, c.moneda, c.tipo_cambio,
+              c.subtotal, c.iva, c.retenciones, c.iva_retenido, c.isr_retenido, c.ieps, c.total, c.estado, c.cancelada_at,
+              c.estado_sat, c.origen, c.trato, c.pruebas, (c.xml_llave IS NOT NULL) AS tiene_xml,
+              (SELECT COALESCE(SUM(lm.monto_aplicado),0) FROM cfdi_movimientos lm WHERE lm.cfdi_id = c.id) AS aplicado,
+              (SELECT GROUP_CONCAT(k.descripcion, ' | ') FROM (SELECT descripcion FROM cfdi_conceptos WHERE cfdi_id = c.id ORDER BY orden LIMIT 6) k) AS conceptos
+         FROM cfdi c WHERE c.fecha >= ? AND c.fecha <= ? ORDER BY c.fecha, c.creado_at`, d, h);
+    const pagos = this.todas(
+      `SELECT c.uuid AS uuid_rep, c.tipo, p.uuid_docto, p.fecha, p.pagado, p.iva FROM cfdi_pagos p JOIN cfdi c ON c.id = p.cfdi_id
+        WHERE c.fecha >= ? AND c.fecha <= ? ORDER BY p.fecha`, d, h);
+    return { rfc_empresa: this.e.rfcEmpresa(), desde: d, hasta: h, facturas, pagos };
+  }
+
   /* ─────────────── los impuestos ─────────────── */
 
   /** Las facturas vigentes que le importan a un año, dichas como las pide
