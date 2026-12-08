@@ -388,6 +388,13 @@ export interface ResultadoCargaDeProyecto {
   despues: { precio_venta: number; cobrado_sin_iva: number; saldo: number } | null;
 }
 
+/** 0.117.0 · Qué hacer al ligar un pago cuyo monto es el SUBTOTAL de la
+ *  factura: preguntar (la puerta HTTP), subirlo a con IVA, o dejarlo como
+ *  abono. Ver `ligarCfdi`. */
+export type SiEsElSubtotal = 'preguntar' | 'con_iva' | 'abono';
+/** Un peso, como `TOLERANCIA_MONTO` de fiscal-db. */
+const TOLERANCIA_SUBTOTAL = 100;
+
 /** 0.107.1 · Lo que dice (o hizo) `corregirReparto`. Centavos. */
 export interface CorreccionDeReparto {
   ensayo: boolean;
@@ -684,7 +691,8 @@ export interface ApiOrgDB {
   /* Contabilidad fiscal (0009). Una sola lista de movimientos; la fiscal es
    * la misma filtrada por `facturado`. */
   crearCfdi(args: Record<string, unknown>): Promise<Fila | { error: string; detalle?: unknown }>;
-  ligarCfdi(args: { cfdi_id: string; movimiento_id: string; monto_aplicado?: number }): Promise<{ ok: true; cfdi: Fila; movimiento: Fila; aplicado_total: number } | { error: string; detalle?: unknown }>;
+  cambiarMontoFacturado(movimiento_id: string, monto: number): Promise<{ ok: true } | { sin_ligas: true } | { error: string; detalle?: unknown }>;
+  ligarCfdi(args: { cfdi_id: string; movimiento_id: string; monto_aplicado?: number; si_es_el_subtotal?: SiEsElSubtotal }): Promise<{ ok: true; cfdi: Fila; movimiento: Fila; aplicado_total: number } | { error: string; detalle?: unknown }>;
   cancelarCfdi(id: string): Promise<Fila | { error: string }>;
   marcarFacturado(args: Record<string, unknown>): Promise<Fila | { error: string; detalle?: unknown }>;
   /* Siempre de la empresa entera (0.63.0): el RFC es uno. */
@@ -3728,21 +3736,73 @@ export class OrgDB extends DurableObject<Env> {
     return this.leerInterna('cfdi', id)!;
   }
 
+  /** 0.117.0 · El monto de un pago que YA tiene factura (Mike, 8-dic-2026:
+   *  «No me deja editar este movimiento. Hoy está como 30,000 y en realidad
+   *  deben ser $34,800 como en la factura»). Con UNA factura vigente, el
+   *  monto se cambia hasta lo que le falta a esa factura, y la liga y el IVA
+   *  se mueven con él (lo mismo que `corregir` de la carga interna). Con dos
+   *  o más no se adivina a cuál le toca: se dice cuáles son. Sin ligas (una
+   *  marca de facturado a mano) contesta `sin_ligas` y la ruta sigue como
+   *  siempre. */
+  cambiarMontoFacturado(movimiento_id: string, monto: number): { ok: true } | { sin_ligas: true } | { error: string; detalle?: unknown } {
+    const ligas = this.sql.exec(
+      `SELECT lm.cfdi_id, lm.monto_aplicado, k.total, TRIM(COALESCE(k.serie,'') || '-' || COALESCE(k.folio,''), '-') AS folio,
+              (SELECT COALESCE(SUM(x.monto_aplicado),0) FROM cfdi_movimientos x WHERE x.cfdi_id = lm.cfdi_id) AS ya
+         FROM cfdi_movimientos lm JOIN cfdi k ON k.id = lm.cfdi_id WHERE lm.movimiento_id = ? AND k.estado = 'vigente'`, movimiento_id,
+    ).toArray() as Fila[];
+    if (!ligas.length) return { sin_ligas: true };
+    if (!Number.isSafeInteger(monto) || monto <= 0) return { error: 'monto_invalido' };
+    if (ligas.length > 1) return { error: 'monto_con_varias_facturas', detalle: { facturas: ligas.map((l) => String(l.folio || l.cfdi_id)) } };
+    const l = ligas[0];
+    const maximo = Number(l.total) - (Number(l.ya) - Number(l.monto_aplicado));
+    if (monto > maximo + TOLERANCIA_SUBTOTAL) return { error: 'monto_pasa_la_factura', detalle: { maximo, factura: String(l.folio || l.cfdi_id) } };
+    this.ctx.storage.transactionSync(() => {
+      this.actualizar('movimientos', movimiento_id, { monto });
+      this.sql.exec(`UPDATE cfdi_movimientos SET monto_aplicado = ? WHERE movimiento_id = ? AND cfdi_id = ?`, monto, movimiento_id, String(l.cfdi_id));
+      this.repartirDesglose(movimiento_id);
+    });
+    return { ok: true };
+  }
+
   /** Liga una factura a un pago que YA EXISTE, y con eso el movimiento se
    *  vuelve fiscal. Éste es el camino que una segunda contabilidad no puede
    *  recorrer: la factura casi siempre llega después del pago. */
-  ligarCfdi(args: { cfdi_id: string; movimiento_id: string; monto_aplicado?: number }):
+  ligarCfdi(args: { cfdi_id: string; movimiento_id: string; monto_aplicado?: number; si_es_el_subtotal?: SiEsElSubtotal }):
     { ok: true; cfdi: Fila; movimiento: Fila; aplicado_total: number } | { error: string; detalle?: unknown } {
     const cfdi = this.leerInterna('cfdi', args.cfdi_id);
     if (!cfdi) return { error: 'cfdi_desconocido' };
     const mov = this.obtener('movimientos', args.movimiento_id);
     if (!mov) return { error: 'movimiento_desconocido' };
-    const aplicado = args.monto_aplicado !== undefined
-      ? Math.round(Number(args.monto_aplicado))
-      : Math.min(Number(cfdi.total || 0), Number(mov.monto || 0));
+    /* 0.117.0 · Un pago por EXACTAMENTE el subtotal de su factura (Mike,
+     * 8-dic-2026: Mondelez, $75,000 contra A-788 de $75,000 + IVA: «lo tomó
+     * como 75k ya con IVA incluido»). El monto de un movimiento es lo que
+     * entró, con IVA; un monto igual al subtotal casi siempre es el sin IVA
+     * tecleado por error, y a veces un abono de verdad. No se adivina: la
+     * pantalla pregunta (`preguntar` → `parece_sin_iva`) y quien sabe escoge
+     * `con_iva` (el monto del pago sube a lo que le falta a la factura) o
+     * `abono` (se liga como hasta hoy). Sin la opción, como siempre: así
+     * ligan las cargas internas y el XML que trae el mismo folio. */
+    const monto = Number(mov.monto || 0);
+    const yaDeOtros = (this.sql.exec(
+      `SELECT COALESCE(SUM(monto_aplicado),0) AS s FROM cfdi_movimientos WHERE cfdi_id = ? AND movimiento_id <> ?`, args.cfdi_id, args.movimiento_id,
+    ).one() as { s: number }).s;
+    const restante = Number(cfdi.total || 0) - yaDeOtros;
+    const pareceSinIva = Number(cfdi.iva || 0) > 0
+      && Math.abs(monto - Number(cfdi.subtotal || 0)) <= TOLERANCIA_SUBTOTAL
+      && monto < restante - TOLERANCIA_SUBTOTAL
+      && (args.monto_aplicado === undefined || Math.abs(Number(args.monto_aplicado) - monto) <= TOLERANCIA_SUBTOTAL);
+    if (pareceSinIva && args.si_es_el_subtotal === 'preguntar') {
+      return { error: 'parece_sin_iva', detalle: { monto, subtotal: Number(cfdi.subtotal || 0), iva: Number(cfdi.iva || 0), total: Number(cfdi.total || 0), con_iva: restante } };
+    }
+    const subeAConIva = pareceSinIva && args.si_es_el_subtotal === 'con_iva';
+    const aplicado = subeAConIva ? restante
+      : args.monto_aplicado !== undefined
+        ? Math.round(Number(args.monto_aplicado))
+        : Math.min(Number(cfdi.total || 0), monto);
     if (!Number.isFinite(aplicado) || aplicado <= 0) return { error: 'monto_invalido' };
 
     this.ctx.storage.transactionSync(() => {
+      if (subeAConIva) this.actualizar('movimientos', args.movimiento_id, { monto: restante });
       this.sql.exec(
         `INSERT INTO cfdi_movimientos (cfdi_id, movimiento_id, monto_aplicado, creado_at) VALUES (?,?,?,?)
          ON CONFLICT(cfdi_id, movimiento_id) DO UPDATE SET monto_aplicado = excluded.monto_aplicado`,
