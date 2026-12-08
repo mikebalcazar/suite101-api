@@ -459,14 +459,18 @@ export function montarOrdenes(rutas: App): void {
 
   rutas.post('/:o/fiscal/cfdi/:id/ligar', async (c) => {
     if (!puedeFiscal(c)) return err(c, 'sin_permiso', 403);
-    const b = await c.req.json<{ movimiento_id?: unknown; monto_aplicado?: unknown }>().catch(() => ({}) as never);
+    const b = await c.req.json<{ movimiento_id?: unknown; monto_aplicado?: unknown; si_es_el_subtotal?: unknown }>().catch(() => ({}) as never);
     if (typeof b.movimiento_id !== 'string' || !b.movimiento_id) return err(c, 'datos_invalidos', 400, { falta: 'movimiento_id' });
+    /* 0.117.0 · Por esta puerta se pregunta siempre que el pago es el
+     * subtotal de la factura, hasta que la pantalla diga qué es. */
+    const si = b.si_es_el_subtotal === 'con_iva' || b.si_es_el_subtotal === 'abono' ? b.si_es_el_subtotal : 'preguntar';
     const r = await stub(c).ligarCfdi({
       cfdi_id: c.req.param('id')!,
       movimiento_id: b.movimiento_id,
       monto_aplicado: typeof b.monto_aplicado === 'number' ? b.monto_aplicado : undefined,
+      si_es_el_subtotal: si,
     });
-    if (esFalla(r)) return err(c, r.error, r.error.endsWith('desconocido') ? 404 : 400, r.detalle);
+    if (esFalla(r)) return err(c, r.error, r.error.endsWith('desconocido') ? 404 : r.error === 'parece_sin_iva' ? 409 : 400, r.detalle);
     return ok(c, r);
   });
 

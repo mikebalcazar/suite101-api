@@ -2018,6 +2018,21 @@ rutas.post('/:o/:tabla', async (c) => {
   return ok(c, podar(quien, tabla, fila), 201);
 });
 
+/** 0.117.0 · Un monto nuevo en un pago facturado: si tiene UNA factura, se
+ *  cambia aquí con su liga y su IVA (`cambiarMontoFacturado`) y el resto del
+ *  cambio sigue sin el monto ni el desglose; con varias, o pasando del total
+ *  de la factura, se dice por qué no. Sin ligas, como siempre. */
+async function montoDeUnFacturado(c: Ctx, datos: Record<string, unknown>, id: string) {
+  if (datos.monto === undefined || datos.monto === null) return null;
+  const previo = await stub(c).obtener('movimientos', id);
+  if (!previo || !(previo.facturado === true || previo.facturado === 1) || Number(datos.monto) === Number(previo.monto)) return null;
+  const r = await stub(c).cambiarMontoFacturado(id, Math.round(Number(datos.monto)));
+  if ('sin_ligas' in r) return null;
+  if ('error' in r) return err(c, r.error, 409, r.detalle);
+  for (const k of ['monto', 'subtotal', 'iva', 'retenciones', 'tasa_iva']) delete datos[k];
+  return null;
+}
+
 /* 0.105.0 · Un concepto de cobro (Mike, 18-nov-2026): de un proyecto que
  * existe, con descripción, y una cantidad que sea un número mayor que cero.
  * El precio unitario ya lo revisó `revisarDinero` (centavos, entero); puede
@@ -2186,6 +2201,7 @@ rutas.patch('/:o/:tabla/:id', async (c) => {
   if (tabla === 'plan_pagos') { const mal = await parcialidadQueNoCuadra(c, datos, c.req.param('id')!); if (mal) return mal; }
   if (tabla === 'conceptos') { const mal = await conceptoQueNoCuadra(c, datos, false); if (mal) return mal; }
   if (tabla === 'plantillas_presupuesto') { const mal = plantillaQueNoCuadra(c, datos); if (mal) return mal; }
+  if (tabla === 'movimientos') { const mal = await montoDeUnFacturado(c, datos, c.req.param('id')!); if (mal) return mal; }
   if (tabla === 'movimientos') { const mal = await desgloseQueNoCuadra(c, datos, c.req.param('id')!); if (mal) return mal; }
   { const mal = await revisarCostos(c, tabla, datos, c.req.param('id')!); if (mal) return mal; }
 
