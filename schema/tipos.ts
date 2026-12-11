@@ -1834,7 +1834,7 @@
  * de lo de 0.4.0 cambia)
  */
 
-export const VERSION_CONTRATO = '0.117.0';
+export const VERSION_CONTRATO = '0.118.0';
 
 /** 0.94.0 · Los pagos que pueden ser parte de una factura. */
 export interface PagosPosibles {
@@ -2975,6 +2975,10 @@ export type Tabla = (typeof TABLAS)[number];
  * la bitácora de obra por /orgs/:o/quell/*, con sus propias reglas. */
 export const TABLAS_INTERNAS = [
   'folios',
+  /* El estado de cuenta con liga (0060, 0.118.0): la liga congelada y su
+   * bitácora, que sólo crece. Van por /orgs/:o/…/envios y /publico/envios. */
+  'envios',
+  'envio_aperturas',
   /* Lo que una migración deja para correr al arrancar (0036): la base lo
    * corre una vez y anota cuándo y qué hizo. No sale por ninguna ruta. */
   'pendientes_arranque',

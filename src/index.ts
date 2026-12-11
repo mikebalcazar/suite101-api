@@ -11,6 +11,7 @@
 import { Hono } from 'hono';
 import auth, { conSesion, yo } from './rutas/auth';
 import orgs from './rutas/orgs';
+import { publico } from './rutas/envios';
 import admin from './rutas/admin';
 import licencias, { paginaLicencia } from './rutas/licencias';
 import nube from './rutas/nube';
@@ -233,6 +234,8 @@ app.post('/interno/:o/carga-proyecto', async (c) => {
 app.get('/yo', yo);
 app.route('/auth', auth);
 app.route('/orgs', orgs);
+/* 0.118.0 · La única puerta pública con datos de una empresa: el estado de cuenta con liga (rutas/envios.ts). */
+app.route('/publico', publico);
 
 /* roster101 (0.17.0): la puerta de los expedientes. Es aparte de /orgs porque
  * el trabajador entra sin cuenta en la suite —su correo y un código— y esa
