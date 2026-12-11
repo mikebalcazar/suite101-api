@@ -72,8 +72,10 @@ import plantillasDePresupuesto from '../migrations/org/0056_plantillas_de_presup
 import cobradoSinIva from '../migrations/org/0057_cobrado_sin_iva.sql';
 import conceptoProducto from '../migrations/org/0058_concepto_producto.sql';
 import conceptoSeccion from '../migrations/org/0059_concepto_seccion.sql';
+import envios from '../migrations/org/0060_envios.sql';
 import { MotorInversion } from './inversion-db';
 import { MotorFiscal } from './fiscal-db';
+import { MotorEnvios } from './envios-db';
 import { MotorSat, type MemoriaSat } from './sat-db';
 import { MotorPac } from './pac-db';
 import { atender as atenderQuell, poblarCostosDefault, ponerTiemposDefault, type BaseQuell, type SesionQuell } from './quell/motor.js';
@@ -103,7 +105,7 @@ import type { Env } from './entorno';
  *  propia lista compararía contra una base que no existe — y eso pasó: la
  *  prueba del esquema se quedó en la 0003 y nadie lo notó, porque la 0004 sólo
  *  agregaba una tabla que el contrato no expone. */
-export const MIGRACIONES: string[] = [inicial, partidasATabla, conciliaciones, folios, ajustes, quell, roster, ordenes, fiscal, obras, cantidad, facturaEsperada, bitacoraPrecio, raya, partidaOrden, alcance, productos, ivaDelProyecto, docsDelItem, reembolsos, rosterEquipos, proveedoresDatos, proveedorCuentas, subitems, accionistas, movimientoPartida, sinNegocios, alcanceDosEstados, planoGirado, requerimientosHuerfanos, cronograma, fases, candados, planPagos, fasesDefault, poblarCostos, tiemposDefault, descripcionDePieza, obrasALaSuite, empresaLogoYDatos, costos, inversion, inversionRiesgos, bill, ordenesCanceladas, sat, timbrar, facturaV2, disenoDelItem, cuentaDeReembolso, articulosComprados, prefacturas, cfdiDePruebas, requerimientosPorTipo, conceptosDeCobro, plantillasDePresupuesto, cobradoSinIva, conceptoProducto, conceptoSeccion];
+export const MIGRACIONES: string[] = [inicial, partidasATabla, conciliaciones, folios, ajustes, quell, roster, ordenes, fiscal, obras, cantidad, facturaEsperada, bitacoraPrecio, raya, partidaOrden, alcance, productos, ivaDelProyecto, docsDelItem, reembolsos, rosterEquipos, proveedoresDatos, proveedorCuentas, subitems, accionistas, movimientoPartida, sinNegocios, alcanceDosEstados, planoGirado, requerimientosHuerfanos, cronograma, fases, candados, planPagos, fasesDefault, poblarCostos, tiemposDefault, descripcionDePieza, obrasALaSuite, empresaLogoYDatos, costos, inversion, inversionRiesgos, bill, ordenesCanceladas, sat, timbrar, facturaV2, disenoDelItem, cuentaDeReembolso, articulosComprados, prefacturas, cfdiDePruebas, requerimientosPorTipo, conceptosDeCobro, plantillasDePresupuesto, cobradoSinIva, conceptoProducto, conceptoSeccion, envios];
 
 /** La 0027, la 0030 (y la 0054, que la repite), la 0039 y la 0040 no son SQL: corren en código, porque lo que hacen
  *  depende de lo que haya en la base. `migrar()` las reconoce por su lugar
@@ -656,6 +658,7 @@ export interface ApiOrgDB {
   inversion(op: string, args?: unknown[]): Promise<any>;
   /** bill101 (0.85.0): una sola puerta al motor de src/fiscal-db.ts. */
   fiscal(op: string, args?: unknown[]): Promise<any>;
+  envios(op: string, args?: unknown[]): Promise<any>;
   /** bill101 fase D: la FIEL y lo que se baja del SAT (src/sat-db.ts). */
   sat(op: string, args?: unknown[]): Promise<any>;
   /** bill101 fase C: la cuenta de Facturama y las emisiones (src/pac-db.ts). */
@@ -7715,6 +7718,23 @@ export class OrgDB extends DurableObject<Env> {
       ligar: (a) => this.ligarCfdi(a),
       cancelar: (id) => this.cancelarCfdi(id),
       repartir: (id) => this.repartirDesglose(id),
+    }) as unknown as Record<string, (...a: unknown[]) => unknown>;
+    return motor[op](...args);
+  }
+
+  /* ─────────────── el estado de cuenta con liga (0.118.0) ───────────────
+   * El motor vive en src/envios-db.ts. Congela con el MISMO resolvedor que
+   * la pantalla y peek101: el papel que se manda y el que se ve dicen lo
+   * mismo en el mismo segundo. */
+  private static readonly OPS_ENVIOS: ReadonlySet<string> = new Set(['crear', 'lista', 'detalle', 'revocar', 'abrir', 'evento']);
+
+  envios(op: string, args: unknown[] = []): unknown {
+    if (!OrgDB.OPS_ENVIOS.has(op)) return { error: 'operacion_desconocida', detalle: { op } };
+    const motor = new MotorEnvios({
+      sql: this.sql,
+      tx: <T>(fn: () => T): T => this.ctx.storage.transactionSync(fn),
+      estadoDelProyecto: (id) => this.estadoDelProyecto(id) as Fila | null,
+      estadoDeCuenta: (id) => this.estadoDeCuenta(id) as Fila | null,
     }) as unknown as Record<string, (...a: unknown[]) => unknown>;
     return motor[op](...args);
   }
